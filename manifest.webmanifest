@@ -1,0 +1,32 @@
+{
+  "id": "bbs-farmapro",
+  "name": "BBS FarmaPro",
+  "short_name": "FarmaPro",
+  "description": "Vendas, stock, validades e recibos para a sua farmácia.",
+  "lang": "pt-PT",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#07162b",
+  "theme_color": "#07162b",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
