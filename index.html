@@ -1871,11 +1871,71 @@ function dfItems(){var m={},c=Object.assign({},S.cfg);delete c.pin;delete c.salt
 Object.keys(SPL_).forEach(function(t){splArr(t).forEach(function(x){var k=x&&SPL_[t].k(x);if(k!==undefined&&k!==null&&String(k)!=='')m[t+':'+k]={tipo:t,id:String(k),dados:x}})});
 (S.docs||[]).forEach(function(d){if(d&&d.id!==undefined&&d.id!=='')m['doc:'+d.id]={tipo:'doc',id:String(d.id),dados:d}});
 (S.cli||[]).forEach(function(c){var k=c&&c.n&&String(c.n).trim().toLowerCase();if(k)m['cli:'+k]={tipo:'cli',id:k,dados:c}});return m}
+/* STOCK COM VÁRIOS APARELHOS: cada aparelho regista o que saiu/entrou (por lote) e, ao juntar com a nuvem,
+   volta a aplicar os seus movimentos que ainda lá não estão. x.vv = último movimento incluído de cada aparelho */
+function medDev(){return localStorage.getItem('farmapos_dev')||'local'}
+function r3s(n){return Math.round(n*1000)/1000}
+function medQ(x){var q={},t=0,s=+x.s||0;(Array.isArray(x.lt)?x.lt:[]).forEach(function(o){var k=(o.l||'')+'\u0001'+(o.v||'');q[k]=r3s((q[k]||0)+(+o.q||0));t+=+o.q||0});
+var d=r3s(s-t);if(d){var k=(x.l||'')+'\u0001'+(x.v||'');q[k]=r3s((q[k]||0)+d)}for(var i in q)if(!q[i])delete q[i];return q}
+function medO(x){var o=Object.assign({},x);['s','lt','l','v','vv'].forEach(function(k){delete o[k]});return JSON.parse(JSON.stringify(o))}
+function medBase(x){return{q:medQ(x),o:medO(x),vv:Object.assign({},x.vv),own:[],n:0}}
+/* regista o movimento de stock feito neste aparelho desde a última vez */
+function medOp(key,x){var M=DF.meta,b=M.b[key];if(!b){M.b[key]=medBase(x);return false}
+var q=medQ(x),d={},any=false,k;for(k in Object.assign({},b.q,q)){var v=r3s((q[k]||0)-(b.q[k]||0));if(v){d[k]=v;any=true}}
+if(!any){if(!x.vv&&Object.keys(b.vv).length){x.vv=Object.assign({},b.vv);return true}return false}
+b.n=Math.max(Date.now(),(b.n||0)+1);b.own.push({n:b.n,d:d});if(b.own.length>300)b.own.shift();
+b.vv[medDev()]=b.n;x.vv=Object.assign({},b.vv);b.q=q;return true}
+function medSetQ(x,q){var neg=0,lt=[],k;for(k in q){var p=k.split('\u0001');if(q[k]>0)lt.push({l:p[0],v:p[1],q:q[k]});else neg=r3s(neg-q[k])}
+lt.sort(function(a,b){return(a.v||'9999').localeCompare(b.v||'9999')});
+lt.forEach(function(o){var t=Math.min(o.q,neg);o.q=r3s(o.q-t);neg=r3s(neg-t)});
+x.lt=lt.filter(function(o){return o.q>0});x.s=r3s(x.lt.reduce(function(a,o){return a+o.q},0));if(window.FL)FL.norm(x);return neg}
+/* junta o medicamento local com o da nuvem */
+function medMerge(key,loc,d,es){var M=DF.meta;if(medOp(key,loc)){M.l[key]=hd(loc);M.p[key]=dfNow()}
+var b=M.b[key],hl=hd(loc),dirty=hl!==M.h[key],newer=dirty&&(M.p[key]||0)>es,dev=medDev(),seen=+((d.vv||{})[dev])||0,
+miss=b.own.filter(function(o){return o.n>seen}),ro=medO(d),lo=medO(loc),res=JSON.parse(JSON.stringify(d)),k;
+/* nome, preço, etc.: fica o que foi alterado; se os dois alteraram o mesmo, o mais recente */
+var cf={},falta=0;for(k in Object.assign({},b.o,lo)){if(cj(lo[k])===cj(b.o[k]))continue;if(cj(ro[k])===cj(b.o[k])){if(lo[k]===undefined)delete res[k];else res[k]=lo[k]}else if(cj(ro[k])!==cj(lo[k]))cf[k]={v:lo[k]}}
+if(miss.length){var q=medQ(d);miss.forEach(function(o){for(var k in o.d)q[k]=r3s((q[k]||0)+o.d[k])});falta=medSetQ(res,q);
+res.vv=Object.assign({},d.vv);res.vv[dev]=miss[miss.length-1].n}
+var hr=hd(res),hs=hd(d);dfPut('med',String(SPL_.med.k(loc)),res);
+b.q=medQ(res);b.o=ro;b.vv=Object.assign({},res.vv);M.h[key]=hs;M.l[key]=hr;M.p[key]=hr===hs?es:Math.max(es+1,dfNow());
+if(Object.keys(cf).length||falta){var c=M.c[key]||{tp:'med',id:String(SPL_.med.k(loc)),campos:{},falta:0};Object.assign(c.campos,cf);c.falta=r3s((c.falta||0)+falta);M.c[key]=c;DF.novo=true}
+return hr!==hl?1:0}
+/* CONFLITOS: a mesma coisa alterada em dois aparelhos. Fica provisoriamente a da nuvem e pergunta-se qual validar */
+function dfConflito(key,tp,id,x,h,loc){var M=DF.meta,rem=x.apagado?null:x.dados,c=M.c[key];
+if(rem===undefined||(!x.apagado&&rem===null)||(tp==='cfg'&&dfBlank(rem)))return false;
+var rh=rem===null?null:hd(rem);
+if(loc!==h&&rh!==h&&rh!==loc){var it=dfItems()[key];M.c[key]={tp:tp,id:id,mine:it?JSON.parse(JSON.stringify(it.dados)):null,theirs:rem};DF.novo=true;return true}
+if(c&&c.mine!==undefined&&loc===h){c.theirs=rem;if((c.mine===null?null:hd(c.mine))===rh)delete M.c[key]}return false}
+var CFL={p:'Preço',d:'Nome',mn:'Stock mínimo',cn:'Cliente',date:'Data',items:'Artigos',its:'Artigos',tel:'Telefone',ad:'Endereço',nuit:'NUIT',n:'Nome',st:'Estado',paid:'Pago',obs:'Observações'};
+function cfVal(v){if(v===undefined||v===null||v==='')return'—';var t=typeof v==='object'?JSON.stringify(v):String(v);return t.length>60?t.slice(0,60)+'…':t}
+function cfNome(c){var o=c.theirs||c.mine;if(c.tp==='med'){var m=splArr('med').find(function(z){return String(SPL_.med.k(z))===c.id});return'Medicamento: '+((m||o||{}).d||c.id)}
+if(c.tp==='doc')return((TY[o.t]||{}).n||'Documento')+' '+(o.no||'')+(o.cn?' · '+o.cn:'');
+return({cfg:'Definições da empresa',cli:'Cliente',forn:'Fornecedor',compra:'Compra',fecho:'Fecho de caixa',mov:'Movimento de caixa',anul:'Anulação'}[c.tp]||c.tp)+((o&&(o.n||o.d))?': '+(o.n||o.d):'')}
+function cfLinhas(c){var a,b,keys;if(c.tp==='med'&&c.campos){a={};b=splArr('med').find(function(z){return String(SPL_.med.k(z))===c.id})||{};keys=Object.keys(c.campos);keys.forEach(function(k){a[k]=c.campos[k].v})}
+else{a=c.mine;b=c.theirs;if(!a||!b)return'<p><b>Deste aparelho:</b> '+(a?'alterado':'apagado')+'<br><b>Outro aparelho:</b> '+(b?'alterado':'apagado')+'</p>';keys=Object.keys(Object.assign({},a,b)).filter(function(k){return k!=='ed'&&k!=='vv'&&cj(a[k])!==cj(b[k])})}
+return keys.slice(0,8).map(function(k){return'<p style="margin:0 0 8px"><b>'+E(CFL[k]||k)+'</b><br>Deste aparelho: '+E(cfVal(a[k]))+'<br>Outro aparelho: '+E(cfVal(b[k]))+'</p>'}).join('')}
+function cfBotao(){var n=Object.keys((DF.meta&&DF.meta.c)||{}).length,e=document.getElementById('cf-bt');if(!n||!DF.on){if(e)e.remove();return}
+if(!e){e=document.createElement('button');e.id='cf-bt';e.type='button';e.style.cssText='position:fixed;left:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:40;background:#f59e0b;color:#111;border:0;border-radius:99px;padding:10px 14px;font:inherit;font-weight:700';e.onclick=function(){dfAsk(true)};document.body.appendChild(e)}
+e.textContent='⚠ '+n+(n>1?' conflitos':' conflito')}
+/* escolha: 1 = deste aparelho, 0 = do outro */
+function dfResolver(key,meu){var M=DF.meta,c=M.c[key];if(!c)return;delete M.c[key];
+if(meu){if(c.tp==='med'&&c.campos){var m=splArr('med').find(function(z){return String(SPL_.med.k(z))===c.id});if(m)Object.keys(c.campos).forEach(function(k){var v=c.campos[k].v;if(v===undefined)delete m[k];else m[k]=v})}
+else if(c.mine===null)dfDel(c.tp,c.id);else dfPut(c.tp,c.id,c.mine)}
+dfSaveMeta();save();render();cfBotao()}
+function dfAsk(abrir){cfBotao();var M=DF.meta;if(!DF.on||!M||(!abrir&&!DF.novo)||document.getElementById('mo'))return;var key=Object.keys(M.c)[0];if(!key)return;DF.novo=false;
+var c=M.c[key],so=c.tp==='med'&&!Object.keys(c.campos||{}).length,
+av=c.falta?'<p><b>Atenção:</b> os aparelhos venderam mais '+E(c.falta)+' un. do que havia. Conte o stock deste medicamento.</p>':'',
+seguinte=function(v){dfResolver(key,v);setTimeout(function(){dfAsk(true)},50)};
+window.cfOutro=function(){closeM();seguinte(0)};
+if(so)return modal(E(cfNome(c)),av,{ok:function(){seguinte(0)},lb:'Entendi',cl:'Depois'});
+modal('Qual alteração validar?','<p style="margin:0 0 10px"><b>'+E(cfNome(c))+'</b> foi alterado em dois aparelhos.</p>'+cfLinhas(c)+av,{ok:function(){seguinte(1)},lb:'Deste aparelho',ex:'<button class="b s" onclick="cfOutro()">Do outro</button>',cl:'Depois'})}
 /* regista o que mudou (e quando) comparando com a última cópia conhecida */
 /* definições sem dados da empresa: um aparelho novo nunca as pode impor à nuvem */
 function dfBlank(c){return !c||!['n','nuit','ad','tel','em','bk','logo','sig'].some(function(k){return c[k]})}
 function dfScan(){var M=DF.meta,cur=dfItems(),now=dfNow(),k,hh,usr=DF.user||M.user||'',ed=0;
-for(k in cur){hh=hd(cur[k].dados);cur[k].h=hh;if(M.l[k]!==hh){M.l[k]=hh;M.p[k]=now;if(cur[k].tipo==='doc'&&usr){cur[k].dados.ed={u:usr,t:now};ed=1}}}
+for(k in cur){if(cur[k].tipo==='med'&&medOp(k,cur[k].dados))ed=1;hh=hd(cur[k].dados);cur[k].h=hh;if(M.l[k]!==hh){M.l[k]=hh;M.p[k]=now;if(cur[k].tipo==='doc'&&usr){cur[k].dados.ed={u:usr,t:now};ed=1}}}
+for(k in M.b){if(!cur[k])delete M.b[k]}
 for(k in M.l){if(!cur[k]&&M.l[k]!==null){M.l[k]=null;M.p[k]=now}}if(M.h['cfg:main']===undefined)M.p['cfg:main']=0;if(ed)dfPersist();return cur}
 function dfDirty(cur){var M=DF.meta,out=[],k,h,c,ix;
 for(k in M.l){h=M.h[k]===undefined?null:M.h[k];if(k==='cfg:main'&&M.h[k]===undefined&&cur[k]&&dfBlank(cur[k].dados))continue;if(M.l[k]!==h){c=cur[k];ix=k.indexOf(':');
@@ -1899,13 +1959,16 @@ function dfApply(x){var M=DF.meta,tp=x.tipo,id=String(x.id),es=+x.editado_em||0;
 if(tp==='seq'){var v=+(x.dados&&x.dados.v)||0,ch=0;if(v>(+S.seq[id]||0)){S.seq[id]=v;ch=1}M.sq[id]=Math.max(M.sq[id]||0,v);return ch}
 if(tp!=='cfg'&&tp!=='doc'&&tp!=='cli'&&!SPL_[tp])return 0;
 var key=dfKey(tp,id),h=M.h[key]===undefined?null:M.h[key],loc=M.l[key]===undefined?null:M.l[key],dirty=loc!==h;
+if(tp==='med'&&!x.apagado&&x.dados&&h!==null){var ml=splArr('med').find(function(z){return String(SPL_.med.k(z))===id});if(ml)return medMerge(key,ml,x.dados,es)}
+if(h!==null&&dfConflito(key,tp,id,x,h,loc))dirty=false;
 if(dirty&&(M.p[key]||0)>es)return 0;
-if(x.apagado){var r=dfDel(tp,id);delete M.h[key];delete M.l[key];delete M.p[key];return r?1:0}
+if(x.apagado){var r=dfDel(tp,id);delete M.b[key];delete M.h[key];delete M.l[key];delete M.p[key];return r?1:0}
 var d=x.dados;if(d===null||d===undefined)return 0;
 var hn=hd(d);
 if(tp==='cfg'&&dfBlank(d)&&!dfBlank(S.cfg)){M.h[key]=hn;M.l[key]=hd(dfItems()[key].dados);M.p[key]=Math.max(es+1,dfNow());return 0}
+if(tp==='med')M.b[key]=medBase(d);
 if(loc===hn){M.h[key]=hn;M.p[key]=Math.max(M.p[key]||0,es);return 0}
-dfPut(tp,id,d);if(tp==='cfg'){var c=Object.assign({},S.cfg);delete c.pin;delete c.salt;hn=h53(cj(c))}M.h[key]=hn;M.l[key]=hn;M.p[key]=es;return 1}
+dfPut(tp,id,d);if(tp==='cfg')hn=hd(dfItems()[key].dados);M.h[key]=hn;M.l[key]=hn;M.p[key]=es;return 1}
 async function dfPull(){var M=DF.meta,ch=0,cur=M.since,last=null,ag=0;
 for(var pg=0;pg<500;pg++){var r=await dfRpc('fp_sync_pull',{p_desde:cur,p_limite:100});if(r.error)throw r.error;
 if(r.data&&r.data.agora)ag=+r.data.agora;var its=(r.data&&r.data.itens)||[];its.forEach(function(x){ch+=dfApply(x)});
@@ -1920,7 +1983,7 @@ while(i<list.length){var b=[],sz=0;while(i<list.length&&b.length<40&&sz<700000){
 var r=await dfRpc('fp_sync_push',{p_itens:b.map(function(x){return x.it})});window.dfProg&&dfProg(50+Math.round(45*i/list.length));if(r.error)throw r.error;
 b.forEach(function(x){if(x.seq!==undefined){M.sq[x.key.slice(4)]=Math.max(M.sq[x.key.slice(4)]||0,x.seq)}
 else if(x.hash===null){if(M.l[x.key]===null){delete M.h[x.key];delete M.l[x.key];delete M.p[x.key]}}
-else M.h[x.key]=x.hash});
+else{M.h[x.key]=x.hash;if(x.it.tipo==='med'&&M.b[x.key])M.b[x.key].o=medO(x.it.dados)}});
 n+=b.length;dfSaveMeta()}
 return n}
 function dfRefresh(){try{var a=document.activeElement,v=g('v');if(typeof tab!=='undefined'&&tab==='cfg'&&a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&v&&v.contains(a))return;render()}catch(e){}}
@@ -1956,6 +2019,7 @@ dfLive();var ch=await dfPull();window.dfProg&&dfProg(50);var cur=dfScan();var n=
 if(n&&DF.ch)DF.ch.send({type:'broadcast',event:'mudou',payload:{}});
 DF.pend=dfDirty(dfScan()).length;DF.err='';DF.last=Date.now();dfSaveMeta();window.dfProg&&dfProg(100);dfSt('ok','Última sincronização: '+new Date().toLocaleTimeString('pt-PT'));
 if(ch)dfRefresh();
+dfAsk();
 dfCheckDups();
 }catch(e){var m=(e&&e.message)||String(e);DF.err=m;
 if(/conta_desativada/.test(m)){DF.err='Conta desativada. Contacte o Admin.';dfSt('err')}
@@ -1967,7 +2031,7 @@ finally{DF.busy=false;window.dfProg&&dfProg(-1);if(DF.again){DF.again=false;setT
 window.dfSync=dfSync;
 function dfPending(){try{return DF.on&&DF.ready&&dfDirty(dfScan()).length>0}catch(e){return false}}
 /* sem alterações por enviar não sincroniza (excepto se ainda não houve nenhuma sincronização) */
-function dfRetry(){if(!DF.last||dfPending())dfSync()}
+function dfRetry(){if(!DF.last||dfPending()||Date.now()-DF.last>55000)dfSync()}
 /* primeira ligação deste aparelho a esta empresa (síncrono, antes de mostrar dados) */
 function dfInit(){var emp=String(LIC.empresa_id).toLowerCase(),M=null,wiped=false;
 try{M=JSON.parse(localStorage.getItem(MK)||'null')}catch(e){}
@@ -1975,9 +2039,9 @@ if(!M||M.emp!==emp||!M.h||!M.l){
 var outra=M&&M.emp&&M.emp!==emp,demo=S.cfg&&S.cfg.n==='Kasi Serviços & Comércio, Lda';
 if(outra||demo){var pin=S.cfg&&S.cfg.pin,salt=S.cfg&&S.cfg.salt;S.cfg=Object.assign({},DFCFG);if(pin){S.cfg.pin=pin;S.cfg.salt=salt}S.docs=[];S.cli=[];S.seq={};dfPersist();wiped=true}
 M={emp:emp,since:'epoch',h:{},l:{},p:{},sq:{}}}
-M.sq=M.sq||{};DF.meta=M;DF.ready=true;dfSaveMeta();if(wiped)dfRefresh()}
+M.sq=M.sq||{};M.b=M.b||{};M.c=M.c||{};DF.meta=M;DF.ready=true;dfSaveMeta();if(wiped)dfRefresh()}
 
-window.dfStop=function(){if(DF.ch){sb.removeChannel(DF.ch);DF.ch=null}DF.on=false;DF.ready=false;clearInterval(DF.iv);clearTimeout(DF.t);var e=g('df-st');if(e)e.style.display='none'};
+window.dfStop=function(){var cb=document.getElementById('cf-bt');if(cb)cb.remove();if(DF.ch){sb.removeChannel(DF.ch);DF.ch=null}DF.on=false;DF.ready=false;clearInterval(DF.iv);clearTimeout(DF.t);var e=g('df-st');if(e)e.style.display='none'};
 window.dfFast=function(){return(DF.on&&DF.ready&&navigator.onLine)?Promise.race([dfSync(),new Promise(function(r){setTimeout(r,1500)})]):Promise.resolve()};
 window.dfFlush=async function(){if(DF.on&&DF.ready&&navigator.onLine){clearTimeout(DF.t);await dfSync()}};
 /* "Esqueci o código" apaga os dados locais: voltar a descarregar da nuvem em vez de apagar lá */
@@ -2326,7 +2390,10 @@ var pc=window.pickContact;if(pc)window.pickContact=async function(w){await pc(w)
 <script>
 /* ===== VERSÃO DO APP =====
    Em CADA atualização: aumentar APP_VERSION, acertar APP_DATE e acrescentar uma linha no TOPO de APP_CHANGES. */
-var APP_VERSION='1.8.5',APP_DATE='2026-12-13',APP_CHANGES=[
+var APP_VERSION='1.8.8',APP_DATE='2026-12-13',APP_CHANGES=[
+['1.8.8','2026-12-13','Botões, letras e cartões dos medicamentos mais compactos, ajustados a cada tamanho de ecrã.'],
+['1.8.7','2026-12-13','Se a mesma coisa for alterada em dois aparelhos, a app pergunta qual alteração validar.'],
+['1.8.6','2026-12-13','Stock certo com vários aparelhos: as vendas e entradas feitas em cada um são somadas na sincronização.'],
 ['1.8.5','2026-12-13','Fundo renovado (DNA e efeitos de saúde mais discretos), fecho de caixa mais legível e limpeza automática da cache antiga ao atualizar o app.'],
 ['1.8.4','2026-12-10','Documentos no telemóvel: sem o símbolo do tipo e com o nome do cliente por baixo do número.'],
 ['1.8.3','2026-12-10','Início: no telemóvel a ordem é Resumo, Por receber, Impostos e Melhores clientes; no computador o Resumo aparece antes dos Impostos.'],
@@ -4498,4 +4565,37 @@ var fix=function(b){return b.replace('onclick="','onclick="closeM();')},ap=L.fil
 modal('Mais acções · '+E(d.no),'<div class="rmn">'+ou.map(fix).join('')+'</div>'+(ap.length?'<div class="rmn rmd">'+ap.map(fix).join('')+'</div>':''),{cl:'Fechar'})};
 })();
 </script>
+<style id="tamanhos">
+/* Tamanhos por ecrã: telemóvel, tablet e computador. Só no ecrã, não afecta a impressão. */
+@media screen{
+html{font-size:15px}
+html body .b{font-size:.85rem;padding:7px 12px}
+html body .b.m{font-size:.76rem;padding:5px 9px}
+html body.in .pos .pgrid{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))!important;gap:8px!important}
+html body.in .pos .pgrid .pc{min-height:0!important;padding:8px 6px!important;gap:3px!important}
+html body.in .pos .pgrid .pc .ic{width:34px;height:34px;font-size:1.15rem!important}
+html body.in .pos .pgrid .pc .ic .ico{width:22px;height:22px}
+html body.in .pos .pgrid .pc .pn{font-size:13px;min-height:0;flex:0 0 auto}
+html body.in .pos .pgrid .pc .pp{font-size:14px!important}
+html body.in .pos .pgrid .pc .pq{font-size:11.5px!important}
+html body.in .pos .pgrid .pc .pf{height:auto;min-height:0;gap:3px}
+html body.in .pos .pgrid .pc .pf,html body.in .pos .pgrid .pc .pf *{font-size:11px!important}
+}
+@media screen and (max-width:600px){
+html{font-size:14px}
+body{font-size:14px}
+html body input,html body select,html body textarea{font-size:16px;padding:7px 9px}
+html body .b{padding:6px 10px}
+html body #app>header .b{min-height:34px;font-size:.76rem;padding:4px 9px}
+html body .mf .b{min-height:38px}
+html body .tabs button{min-height:48px!important;font-size:.66rem!important}
+html body .tabs button i{font-size:1.2rem}
+html body .cd{padding:11px}
+html body.in .pos .pgrid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))!important;gap:6px!important}
+}
+@media screen and (max-width:340px){
+html body.in .pos .pgrid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
+@media screen and (min-width:1200px){html{font-size:15.5px}}
+</style>
 </body></html>
