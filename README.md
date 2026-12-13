@@ -19,7 +19,7 @@ Desenvolvido por **BBS Internet Cafe**.
 
 ## Como usar
 
-1. Abra a aplicação no navegador (ou instale-a pelo menu "Instalar app" / "Adicionar ao ecrã principal").
+1. Abra **https://bbinter2026.github.io/farmapro/** no navegador (ou instale-a pelo menu "Instalar app" / "Adicionar ao ecrã principal").
 2. Introduza o **código de licença** da sua farmácia.
 3. Entre com o seu **utilizador e PIN**.
 
@@ -39,7 +39,7 @@ Não precisa de instalar nada no servidor: a aplicação é um único ficheiro `
 
 1. Envie os ficheiros acima para o repositório.
 2. Em **Settings › Pages**, escolha o ramo (`main`) e a pasta (`/root`).
-3. A aplicação fica disponível em `https://<utilizador>.github.io/<repositório>/`.
+3. A aplicação fica disponível em `https://bbinter2026.github.io/farmapro/`.
 
 > Depois de atualizar o `index.html`, aumente a versão da cache no `sw.js` para que os utilizadores recebam a versão nova.
 
